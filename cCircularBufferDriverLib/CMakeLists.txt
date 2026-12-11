@@ -56,10 +56,14 @@ endif()
 if( COMPILE_CIRCULAR_BUFFER_DRIVER_LIBRARY_STATIC )
     add_library(${CIRCULAR_BUFFER_DRIVER_LIBRARY_NAME} STATIC
         source/cCircularBufferDriver.c
+        source/cCircularBufferGet.c
+        source/cCircularBufferPush.c
+        source/cCircularBufferReset.c
+        source/cCircularBufferInit.c
     )
 else()
     add_library(${CIRCULAR_BUFFER_DRIVER_LIBRARY_NAME} SHARED
-        source/cCircularBufferDriver.c
+        source/*.c
     )
 endif()
 

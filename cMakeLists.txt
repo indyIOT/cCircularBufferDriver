@@ -30,15 +30,29 @@ set ( COMPILE_CIRCULAR_BUFFER_DRIVER_LIBRARY_STATIC ON )
 set ( CIRCULAR_BUFFER_DRIVER_LIBRARY_NAME cCircularBufferDriver )
 set ( EXECUTABLE_NAME cCircularBufferDriverDevApp )
 set ( UNIT_TESTS ON )
+set ( CCOMMON_MACROS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../cCommonMacros )
+set ( CCOMMON_TYPES_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../cCommonTypes )
 
 option(COMPILE_EXECUTABLE "Whether to compile the executable" ON)
 option(USE_MUTEXES "Whether to use mutexes in the circular buffer driver" ON)
 
 # Bring in shared interface libraries so usage requirements propagate.
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../cCommonMacros ${CMAKE_CURRENT_BINARY_DIR}/cCommonMacros)
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../cCommonTypes ${CMAKE_CURRENT_BINARY_DIR}/cCommonTypes)
-if( USE_MUTEXES )
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../cMutexDriver ${CMAKE_CURRENT_BINARY_DIR}/cMutexDriver/cMutexDriverLib)
+# Guarded with if(NOT TARGET ...) so a dependency already added by another
+# project (e.g. when this driver is itself pulled in as a dependency) is not
+# added a second time, which would be a CMake duplicate-target error.
+if( NOT TARGET cCommonMacros )
+    add_subdirectory(${CCOMMON_MACROS_DIR} ${CMAKE_CURRENT_BINARY_DIR}/cCommonMacros)
+endif()
+if( NOT TARGET cCommonTypes )
+    add_subdirectory(${CCOMMON_TYPES_DIR} ${CMAKE_CURRENT_BINARY_DIR}/cCommonTypes)
+endif()
+if( USE_MUTEXES AND NOT TARGET cMutexDriver )
+    set ( CMUTEX_DRIVER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../cMutexDriver )
+    set ( CMUTEX_BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/cMutexDriver )
+    if( NOT EXISTS ${CMUTEX_DRIVER_DIR}/CMakeLists.txt )
+        message(FATAL_ERROR "USE_MUTEXES is ON but ${CMUTEX_DRIVER_DIR} is missing -- run: git submodule update --init cMutexDriver")
+    endif()
+    add_subdirectory(${CMUTEX_DRIVER_DIR} ${CMUTEX_BINARY_DIR})
 endif()
 add_subdirectory(cCircularBufferDriverLib)
 
@@ -57,7 +71,9 @@ if( UNIT_TESTS )
 endif()
 
 
-if( COMPILE_EXECUTABLE )
+# Only build the dev app when this is the top-level project, not when another
+# driver includes this one as a dependency.
+if( COMPILE_EXECUTABLE AND PROJECT_IS_TOP_LEVEL )
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/app/CMakeLists.txt)
         add_subdirectory(app)
     endif()

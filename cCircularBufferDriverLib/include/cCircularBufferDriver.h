@@ -45,6 +45,36 @@ extern sCircularBufferDriverControlStruct_t * const THIS;
 #define ACCESSOR_MUTEX_LOCKED                                               0x01
 #define READ_MUTEX_LOCKED                                                   0x02
 #define WRITE_MUTEX_LOCKED                                                  0x04
+#ifndef CREATE_ERROR
+#define CREATE_ERROR( errorCode, errorMessage ) \
+    createCircularBufferDriverErrorSafe( errorCode, MODULE_ID, __LINE__, errorMessage, moduleName )
+#endif
+
+#if ( CIRCULAR_BUFFER_USE_READ_MUTEX == DEF_TRUE )
+#define READ_MUTEX_AQUIRE           MUTEX_IF_IRQ_TRY( &( ( sCircularBufferControlBlockRaw_t * ) handle )->_readMutex, CIRCULAR_BUFFER_MUTEX_TIMEOUT_MS, &mutexAcquired )
+#define READ_MUTEX_UNLOCK           mutexUnlock( &( ( sCircularBufferControlBlockRaw_t * ) handle )->_readMutex )
+#else
+#define READ_MUTEX_ACQUIRE          CREATE_ERROR( ERROR_NONE, NULL )
+#define READ_MUTEX_UNLOCK           CREATE_ERROR( ERROR_NONE, NULL )
+#endif
+
+#if ( CIRUCULAR_BUFFER_USE_WRITE_MUTEX == DEF_TRUE )
+#define WRITE_MUTEX_AQUIRE           MUTEX_IF_IRQ_TRY( &( ( sCircularBufferControlBlockRaw_t * ) handle )->_writeMutex, CIRCULAR_BUFFER_MUTEX_TIMEOUT_MS, &mutexAcquired )
+#define WRITE_MUTEX_UNLOCK           mutexUnlock( &( ( sCircularBufferControlBlockRaw_t * ) handle )->_writeMutex )
+#else
+#define WRITE_MUTEX_AQUIRE          CREATE_ERROR( ERROR_NONE, NULL )
+#define WRITE_MUTEX_UNLOCK          CREATE_ERROR( ERROR_NONE, NULL )
+#endif
+
+#if ( CIRCULAR_BUFFER_USE_ACCESS_MUTEX == DEF_TRUE )
+#define ACCESS_MUTEX_AQUIRE           MUTEX_IF_IRQ_TRY( &( ( sCircularBufferControlBlockRaw_t * ) handle )->_accessMutex, CIRCULAR_BUFFER_MUTEX_TIMEOUT_MS, &mutexAcquired )
+#define ACCESS_MUTEX_UNLOCK           mutexUnlock( &( ( sCircularBufferControlBlockRaw_t * ) handle )->_accessMutex )
+#else
+#define ACCESS_MUTEX_AQUIRE          CREATE_ERROR( ERROR_NONE, NULL )
+#define ACCESS_MUTEX_UNLOCK          CREATE_ERROR( ERROR_NONE, NULL )
+#endif
+
+/*************************Function Prototypes  ***********************************************/
 /**
  * @brief Creates an sErrorCompact_t, going through the registered create-error
  *        callback if the driver has been initialized, or filling the struct
@@ -67,10 +97,97 @@ extern sErrorCompact_t createCircularBufferDriverErrorSafe( uint16_t errorCode,
                                                              uint8_t const * const errorMessage,
                                                              uint8_t const * const callerModuleName );
 
-#ifndef CREATE_ERROR
-#define CREATE_ERROR( errorCode, errorMessage ) \
-    createCircularBufferDriverErrorSafe( errorCode, MODULE_ID, __LINE__, errorMessage, moduleName )
-#endif
+/***********************************STATIC INLINE FUNCTIONS *********************************/
+static inline size_t circularBufferGetSizeInternal( sCircularBufferControlBlockRaw_t const * const handle );
+static inline size_t circularBufferIncrementHeadInternal( sCircularBufferControlBlockRaw_t * const handle );
+static inline size_t circularBufferIncrementTailInternal( sCircularBufferControlBlockRaw_t * const handle );
+/**
+ * @brief Static function that will check the current size of the buffer, it will
+ * only do zero errorchecking to do so expects handle to be initialized and not equal
+ * to NULL.
+ * @param handle to a circular buffer control block
+ * @return The curent Count of items in the circular buffer.
+ */
+static inline size_t circularBufferGetSizeInternal( sCircularBufferControlBlockRaw_t const * const handle )
+{    
+    size_t retValue = handle->_bufferSizeInElements;
+    if( false == handle->_isFull )
+    {
+        if( handle->_headIndex == handle->_tailIndex )
+        {
+            retValue = 0;
+        }
+        else
+        {
+            retValue = handle->_headIndex;
+            if( handle->_headIndex < handle->_tailIndex )
+            {
+                retValue += handle->_bufferSizeInElements;
+            }
+            retValue -= handle->_tailIndex;
+        }
+    }
+
+    return ( retValue );
+}
+
+/**
+ * @brief Static function that will increment the head index, it will do this with
+ * wrap around and set isfull if neccissary. It will not check for initialized
+ * or NULL.
+ * @note I realize mod can be used but mod usess alot of instructions where as
+ * just coding it out uses a lot less. 
+ * @param handle to a circular buffer control block
+ * @return The curent Count of items in the circular buffer.
+ */
+static inline size_t circularBufferIncrementHeadInternal( sCircularBufferControlBlockRaw_t * const handle )
+{
+    size_t currentSize = circularBufferGetSizeInternal( handle );
+    bool fullAtIncrement = handle->_isFull;
+    if( fullAtIncrement == true )
+    {
+        currentSize = circularBufferIncrementTailInternal( handle );
+    }
+
+    /* Increment the head. */
+    handle->_headIndex++;
+    if( handle->_headIndex >= handle->_bufferSizeInElements )
+    {
+        handle->_headIndex = 0;
+    }
+    handle->_isFull = fullAtIncrement;
+    currentSize++;
+
+    return ( currentSize );
+}
+
+/**
+ * @brief Static function that will increment the tail index, it will do this with
+ * wrap around and clear isfull if neccissary. It will not check for initialized
+ * or NULL.
+ * @note I realize mod can be used but mod usess alot of instructions where as
+ * just coding it out uses a lot less. 
+ * @param handle to a circular buffer control block
+ * @return The curent Count of items in the circular buffer.
+ */
+static inline size_t circularBufferIncrementTailInternal( sCircularBufferControlBlockRaw_t * const handle )
+{
+    size_t currentSize = circularBufferGetSizeInternal( handle );
+    bool fullAtIncrement = handle->_isFull;
+    /* Only decrement buffer if there is anything in there. */
+    if( 0 < currentSize )
+    {
+        handle->_isFull = false;
+        handle->_tailIndex++;
+        if ( handle->_tailIndex >= handle->_bufferSizeInElements )
+        {
+            handle->_tailIndex = 0;
+        }
+        currentSize--;
+    }
+
+    return ( currentSize );
+}
 
 #ifdef __cplusplus
 }  /* extern "C" */

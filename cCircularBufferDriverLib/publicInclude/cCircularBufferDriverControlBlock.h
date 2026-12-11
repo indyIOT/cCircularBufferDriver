@@ -70,6 +70,10 @@ typedef struct sCircularBufferControlBlockRaw
     size_t _elementSizeInBytes;
     uint32_t _headIndex;
     uint32_t _tailIndex;
+    uint32_t _emptyByteContent;
+    writeMemoryFunctionPtr_t writeMem;
+    readMemoryFunctionPtr_t readMem;
+    memClearFunctionPtr_t memClear;
     void * _pBuffer;
 } sCircularBufferControlBlockRaw_t;
 #pragma pack( pop )

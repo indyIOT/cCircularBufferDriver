@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "commonMacros.h"
+#include "commonTypes.h"
 #ifndef C_CIRCULAR_BUFFER_DRIVER_CONFIG_H
 #define C_CIRCULAR_BUFFER_DRIVER_CONFIG_H
 
@@ -37,7 +38,8 @@ extern "C" {
 /* If both allow malloc and allow memory pools is set to true then memory pools will be used!*/
 #define CIRCULAR_BUFFER_ALLOW_MALLOC                      DEF_TRUE
 #define CIRCULAR_BUFFER_USE_MEMMORY_POOL_ALLOCATOR        DEF_FALSE
-#endif // CUSTOM_CIRCULAR_BUFFER_DRIVER_CONFIG
+
+
 #ifndef CIRCULAR_BUFFER_MUTEX_TIMEOUT_MS
 #define CIRCULAR_BUFFER_MUTEX_TIMEOUT_MS                       1000
 #endif
@@ -46,25 +48,66 @@ extern "C" {
 #define CIRCULAR_BUFFER_ALLIGN_SIZE                               4
 #endif
 
+#endif // CUSTOM_CIRCULAR_BUFFER_DRIVER_CONFIG
+
 /* This was handcounted so do not change unless you change it manually */
 #ifndef CIRUCLAR_CONTROL_PRIMATIVE_SIZE
-#define CIRUCLAR_CONTROL_PRIMATIVE_SIZE                        ( 7 * sizeof( uint32_t ) )
+#define CIRUCLAR_CONTROL_PRIMATIVE_SIZE              ( ( 3 * sizeof( bool ) ) + ( sizeof(uint8_t ) ) + \
+                                                       ( 3 * sizeof( uint32_t ) ) + ( 3 * sizeof( size_t ) ) + \
+                                                       ( 4 * sizeof( void * ) ) )
 #endif
 
-/* Hand-measured size (in bytes) of sCircularBufferControlBlockRaw_t, the real
- * control block defined in cCircularBufferDriverControlBlock.h -- NOT
- * computed from sizeof(sMutex_t) here on purpose, so this header (and
- * cCircularBufferDriverPub.h, which uses this to size the opaque
- * sCircularBufferControlBlock_t handle) never has to include cMutexDriverPub.h
- * or know mutexes are involved at all. Measured for the default config
- * (all three mutexes enabled, CIRCULAR_BUFFER_ALLOW_MALLOC == DEF_TRUE) on a
- * 64-bit Windows build (MUTEX_BACKEND_WIN32, 8-byte size_t). If you change
- * the real struct's fields, MUTEX_BACKEND, or the target's word size, this
- * WILL be wrong -- cCircularBufferDriver.c has a static assert that fails
- * the build loudly the moment it drifts, so re-measure sizeof(sCircularBufferControlBlockRaw_t)
- * and update this constant when that fires. */
+/* Handcounted size of a single sMutex_t, because this header must never
+ * include cMutexDriverPub.h (that's the whole point of keeping the real
+ * control block out of cCircularBufferDriverPub.h -- see
+ * cCircularBufferDriverControlBlock.h). Measured on a 64-bit Windows build
+ * (MUTEX_BACKEND_WIN32: HANDLE nativeHandle + locked + 4 isrWaiters + count).
+ * If you change MUTEX_BACKEND, MUTEX_MAX_ISR_WAITERS, or the target's word
+ * size, this WILL be wrong -- re-measure sizeof(sMutex_t) and update it;
+ * cCircularBufferDriver.c's static assert will fail the build loudly if you
+ * forget. */
+#ifndef CIRCULAR_BUFFER_MUTEX_SIZE_BYTES
+#define CIRCULAR_BUFFER_MUTEX_SIZE_BYTES                            48
+#endif
+
+/* Number of the three mutex flags above that are currently enabled -- drives
+ * CIRCULAR_BUFFER_CONTROL_BLOCK_SIZE_BYTES below. Recomputed automatically
+ * whenever CIRUCULAR_BUFFER_USE_WRITE_MUTEX / CIRCULAR_BUFFER_USE_READ_MUTEX /
+ * CIRCULAR_BUFFER_USE_ACCESS_MUTEX change -- no need to hand-maintain a
+ * separate size constant per combination. */
+#if ( ( CIRUCULAR_BUFFER_USE_WRITE_MUTEX == DEF_TRUE ) && \
+      ( CIRCULAR_BUFFER_USE_READ_MUTEX == DEF_TRUE ) && \
+      ( CIRCULAR_BUFFER_USE_ACCESS_MUTEX == DEF_TRUE ) )
+#define CIRCULAR_BUFFER_ENABLED_MUTEX_COUNT                         3
+#elif ( ( ( CIRUCULAR_BUFFER_USE_WRITE_MUTEX == DEF_TRUE ) && ( CIRCULAR_BUFFER_USE_READ_MUTEX == DEF_TRUE ) ) || \
+        ( ( CIRUCULAR_BUFFER_USE_WRITE_MUTEX == DEF_TRUE ) && ( CIRCULAR_BUFFER_USE_ACCESS_MUTEX == DEF_TRUE ) ) || \
+        ( ( CIRCULAR_BUFFER_USE_READ_MUTEX == DEF_TRUE ) && ( CIRCULAR_BUFFER_USE_ACCESS_MUTEX == DEF_TRUE ) ) )
+#define CIRCULAR_BUFFER_ENABLED_MUTEX_COUNT                         2
+#elif ( ( CIRUCULAR_BUFFER_USE_WRITE_MUTEX == DEF_TRUE ) || \
+        ( CIRCULAR_BUFFER_USE_READ_MUTEX == DEF_TRUE ) || \
+        ( CIRCULAR_BUFFER_USE_ACCESS_MUTEX == DEF_TRUE ) )
+#define CIRCULAR_BUFFER_ENABLED_MUTEX_COUNT                         1
+#else
+#define CIRCULAR_BUFFER_ENABLED_MUTEX_COUNT                         0
+#endif
+
+/* Size (in bytes) of sCircularBufferControlBlockRaw_t, the real control
+ * block defined in cCircularBufferDriverControlBlock.h. Computed from the
+ * hand-counted constants above rather than sizeof(sMutex_t)/sizeof(the real
+ * struct) directly, so this header (and cCircularBufferDriverPub.h, which
+ * uses this to size the opaque sCircularBufferControlBlock_t handle) never
+ * has to include cMutexDriverPub.h. Reference points, all hand-measured on
+ * the same 64-bit Windows / MUTEX_BACKEND_WIN32 build as
+ * CIRCULAR_BUFFER_MUTEX_SIZE_BYTES above (44 + 48 per enabled mutex):
+ *   3 mutexes (old default) = 188 bytes
+ *   2 mutexes               = 140 bytes
+ *   1 mutex (new default)   =  92 bytes
+ *   0 mutexes                =  44 bytes
+ * cCircularBufferDriver.c has a static assert that fails the build loudly if
+ * this and sizeof(sCircularBufferControlBlockRaw_t) ever disagree. */
 #ifndef CIRCULAR_BUFFER_CONTROL_BLOCK_SIZE_BYTES
-#define CIRCULAR_BUFFER_CONTROL_BLOCK_SIZE_BYTES                       188
+#define CIRCULAR_BUFFER_CONTROL_BLOCK_SIZE_BYTES  \
+    ( CIRUCLAR_CONTROL_PRIMATIVE_SIZE + ( CIRCULAR_BUFFER_ENABLED_MUTEX_COUNT * CIRCULAR_BUFFER_MUTEX_SIZE_BYTES ) )
 #endif
 
 #ifdef __cplusplus

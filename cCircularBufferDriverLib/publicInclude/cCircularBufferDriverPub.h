@@ -76,8 +76,6 @@ extern sCircularBufferControlBlockRaw_t * circularBufferGetRawControlBlock( sCir
  */
 extern sCircularBufferControlBlockRaw_t const * circularBufferGetRawControlBlockConst( sCircularBufferControlBlock_t const * const handle );
 
-
-
 /*============================================================================
  * DRIVER-WIDE PUBLIC INTERFACE
  *============================================================================*/
@@ -123,7 +121,7 @@ extern sCommonDriverAccessorStruct_t const * const getCircularBufferDriverInfoAc
  * @param elementSizeInBytes Size of each element in the buffer in bytes.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-extern sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const handle, 
+extern sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const bHandle, 
                                            void * const buffer, size_t const bufferSizeInElements, 
                                            size_t const elementSizeInBytes );
 
@@ -133,7 +131,7 @@ extern sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const
  * @param handle Pointer to the circular buffer control block.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-extern sErrorCompact_t circularBufferReset( sCircularBufferControlBlock_t * const handle );
+extern sErrorCompact_t circularBufferReset( sCircularBufferControlBlock_t * const bHandle );
 
 /**
  * @brief add data to the buffer
@@ -148,7 +146,7 @@ extern sErrorCompact_t circularBufferReset( sCircularBufferControlBlock_t * cons
  * @param Count count of the data to be added in elements.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-extern sErrorCompact_t circularBufferPush( sCircularBufferControlBlock_t * const handle, 
+extern sErrorCompact_t circularBufferPush( sCircularBufferControlBlock_t * const bHandle, 
                                            void const * const incomingData, 
                                            size_t const count );
 
@@ -161,7 +159,7 @@ extern sErrorCompact_t circularBufferPush( sCircularBufferControlBlock_t * const
  * @param amountCopied Pointer to a variable that will store the actual amount of data copied in elements.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-extern sErrorCompact_t circularBufferPop( sCircularBufferControlBlock_t * const handle, void * const data, size_t const maxLength, size_t * const amountCoppied );
+extern sErrorCompact_t circularBufferPop( sCircularBufferControlBlock_t * const bHandle, void * const data, size_t const maxLength, size_t * const amountCoppied );
 
 /**
  * @brief Peek the buffer for a select number of elements without removing them from the buffer.
@@ -171,7 +169,7 @@ extern sErrorCompact_t circularBufferPop( sCircularBufferControlBlock_t * const 
  * @param amountPeeked Pointer to a variable that will store the actual amount of data peeked.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-extern sErrorCompact_t circularBufferPeek( sCircularBufferControlBlock_t * const handle, void * const data, size_t const maxLength, size_t * const amountPeeked );
+extern sErrorCompact_t circularBufferPeek( sCircularBufferControlBlock_t * const bHandle, void * const data, size_t const maxLength, size_t * const amountPeeked );
 
 /**
  * @brief Check if the buffer is empty
@@ -179,7 +177,7 @@ extern sErrorCompact_t circularBufferPeek( sCircularBufferControlBlock_t * const
  * @param isEmpty Pointer to a variable that will store the result.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-extern sErrorCompact_t circularBufferIsEmpty( sCircularBufferControlBlock_t * const handle, bool * const isEmpty );
+extern sErrorCompact_t circularBufferIsEmpty( sCircularBufferControlBlock_t * const bHandle, bool * const isEmpty );
 
 
 /**
@@ -188,7 +186,7 @@ extern sErrorCompact_t circularBufferIsEmpty( sCircularBufferControlBlock_t * co
  * @param isFull Pointer to a variable that will store the result.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-extern sErrorCompact_t circularBufferIsFull( sCircularBufferControlBlock_t * const handle, bool * const isFull );
+extern sErrorCompact_t circularBufferIsFull( sCircularBufferControlBlock_t * const bHandle, bool * const isFull );
 
 
 /** @brief accessor to get the current number of available elements.
@@ -196,7 +194,7 @@ extern sErrorCompact_t circularBufferIsFull( sCircularBufferControlBlock_t * con
  * @param currentCount Pointer to a variable that will store the current number of available elements.
  * @return sErrorCompact_t structure containing error information if an error occurred.
 */
-extern sErrorCompact_t circularBufferGetSize( sCircularBufferControlBlock_t const * const handle, size_t * const currentCount );
+extern sErrorCompact_t circularBufferGetSize( sCircularBufferControlBlock_t const * const bHandle, size_t * const currentCount );
 
 #ifdef __cplusplus
 }  /* extern "C" */
