@@ -44,6 +44,34 @@ extern "C" {
 #define CIRCULAR_BUFFER_MUTEX_TIMEOUT_MS                       1000
 #endif
 
+/* Whether push/pop/peek/reset may be called from interrupt context (i.e.
+ * between IRQ_ENTER() and IRQ_EXIT()).
+ *  - DEF_FALSE (default): called from an interrupt they return
+ *    CIRCULAR_BUFFER_ISR_CALL_NOT_ALLOWED and touch nothing. (Detecting
+ *    interrupt context needs the IRQ tracker in cMutexDriver, so with every
+ *    mutex turned off this check can't be made and isn't.)
+ *  - DEF_TRUE: allowed. How the buffer stays consistent depends on the mutex
+ *    driver's MUTEX_ALLOW_TRY_LOCK_FROM_ISR:
+ *      DEF_TRUE  -> the ISR try-locks each mutex and never blocks. If one is
+ *                   held, the call returns CIRCULAR_BUFFER_BUSY (push) or
+ *                   CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_xxx_MUTEX (others), and
+ *                   the mutex driver re-pends the interrupt once it's freed.
+ *      DEF_FALSE -> (or no mutexes at all) the ISR skips the mutexes. To
+ *                   keep that safe, every call -- thread or ISR -- does its
+ *                   index/data update with interrupts disabled
+ *                   (CRITICAL_ENTER()/CRITICAL_EXIT()), so an ISR can never
+ *                   land in the middle of a thread's update. Single-core only,
+ *                   and interrupts stay off for the length of one memory
+ *                   backend read/write/clear. */
+#ifndef CIRCULAR_BUFFER_ALLOW_ISR_CALLS
+#define CIRCULAR_BUFFER_ALLOW_ISR_CALLS                        DEF_FALSE
+#endif
+
+/* Ask the memory backend to read back and verify every write and clear. */
+#ifndef CIRCULAR_BUFFER_VERIFY_MEMORY_WRITES
+#define CIRCULAR_BUFFER_VERIFY_MEMORY_WRITES              DEF_FALSE
+#endif
+
 #ifndef CIRCULAR_BUFFER_ALLIGN_SIZE
 #define CIRCULAR_BUFFER_ALLIGN_SIZE                               4
 #endif
@@ -54,7 +82,7 @@ extern "C" {
 #ifndef CIRUCLAR_CONTROL_PRIMATIVE_SIZE
 #define CIRUCLAR_CONTROL_PRIMATIVE_SIZE              ( ( 3 * sizeof( bool ) ) + ( sizeof(uint8_t ) ) + \
                                                        ( 3 * sizeof( uint32_t ) ) + ( 3 * sizeof( size_t ) ) + \
-                                                       ( 4 * sizeof( void * ) ) )
+                                                       ( 5 * sizeof( void * ) ) ) /* _memory (context + 3 functions) + _pBuffer */
 #endif
 
 /* Handcounted size of a single sMutex_t, because this header must never

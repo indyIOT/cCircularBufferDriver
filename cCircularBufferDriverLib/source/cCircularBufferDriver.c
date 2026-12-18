@@ -38,23 +38,6 @@ static uint8_t const * getModuleVersionString( void );
 static sCommonVersionStruct_t getModuleVersion( void );
 static uint8_t const * getModuleName( void );
 static bool isDriverInitialized( void );
-
-
-
-static sErrorCompact_t readMemoryFallback( uint32_t const address,
-                                            uint8_t * const buffer,
-                                            size_t const length,
-                                            size_t * const amountRead );
-
-static sErrorCompact_t writeMemoryFallback( uint32_t const address, 
-                                            uint8_t * const buffer,
-                                            size_t const lengthSizeBytes,
-                                            bool const verifyWrite );
-
-static sErrorCompact_t memoryClearFallback( uint32_t const address, 
-                                           uint8_t const emptyByteContents,
-                                           size_t const lengthSizeBytes,
-                                           bool const verifyClear );                 
 /******************************** Static Global Variables **********************/
 static const uint8_t moduleName[] = "cCircularBufferDriver";
 #define MODULE_ID 56145
@@ -84,7 +67,7 @@ static sCircularBufferDriverControlStruct_t circularBufferDriverControlStruct = 
 };
 
 /************************************Driver wide variables ********************/
-sCircularBufferDriverControlStruct_t * const THIS = &circularBufferDriverControlStruct;
+static sCircularBufferDriverControlStruct_t * const THIS = &circularBufferDriverControlStruct;
 
 /** Error codes and their messages */
 #if ( ( LOG_FULL_ERROR_MESSAGE == DEF_TRUE ) || ( ERROR_MESSAGE_FULL == DEF_TRUE ) )
@@ -95,6 +78,9 @@ static sErrorCodeMessagePair_t ciruclarBufferErrorPairs[] =
     { ( CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_WRITE_MUTEX - END_OF_COMMON_ERRORS ), "Unable to acquire the WRITE MUTEX" },
     { ( CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_READ_MUTEX - END_OF_COMMON_ERRORS ), "Unable to acquire the READ MUTEX" },
     { ( CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_ACCESSOR_MUTEX - END_OF_COMMON_ERRORS ), "Unable to acquire the ACCESSOR MUTEX" },
+    { ( CIRCULAR_BUFFER_MEMORY_SHORT_READ - END_OF_COMMON_ERRORS ), "Memory backend returned fewer bytes than requested" },
+    { ( CIRCULAR_BUFFER_BUSY - END_OF_COMMON_ERRORS ), "Circular buffer busy -- a mutex was held when called from an interrupt" },
+    { ( CIRCULAR_BUFFER_ISR_CALL_NOT_ALLOWED - END_OF_COMMON_ERRORS ), "Circular buffer called from an interrupt but CIRCULAR_BUFFER_ALLOW_ISR_CALLS is off" },
     { CIRCULAR_BUFFER_ERROR_COUNT, "BUFFER ERRROR OUT OF RANGE" },
 };
 #endif 
@@ -345,6 +331,102 @@ sErrorCompact_t circularBufferGetSize( sCircularBufferControlBlock_t const * con
     else
     {
         *currentCount = circularBufferGetSizeInternal( ( sCircularBufferControlBlockRaw_t const * const )handle );
+    }
+
+    return ( retValue );
+}
+
+/* RAM backend helpers: with CIRCULAR_BUFFER_ALLOW_ADDRESS_0 a NULL context is a
+   real RAM address (0), so it is only rejected when that is not allowed. */
+#if ( CIRCULAR_BUFFER_ALLOW_ADDRESS_0 == DEF_TRUE )
+#define FALLBACK_CONTEXT_INVALID( context )     ( false )
+#else
+#define FALLBACK_CONTEXT_INVALID( context )     ( NULL == ( context ) )
+#endif
+
+/**
+ * @brief Default RAM read: copies length bytes from context + offset into buffer.
+ */
+sErrorCompact_t circularBufferReadMemoryFallback( void * const context,
+                                                  memOffset_t const offset,
+                                                  uint8_t * const buffer,
+                                                  size_t const length,
+                                                  size_t * const amountRead )
+{
+    sErrorCompact_t retValue = BLANK_ERROR_STRUCT;
+
+    if( FALLBACK_CONTEXT_INVALID( context ) || ( NULL == buffer ) || ( NULL == amountRead ) )
+    {
+        retValue = CREATE_ERROR( ERROR_NULL_POINTER, NULL );
+    }
+    else
+    {
+        (void)memcpy( buffer, &( (uint8_t const *)context )[offset], length );
+        *amountRead = length;
+    }
+
+    return ( retValue );
+}
+
+/**
+ * @brief Default RAM write: copies lengthSizeBytes from buffer to context + offset.
+ */
+sErrorCompact_t circularBufferWriteMemoryFallback( void * const context,
+                                                   memOffset_t const offset,
+                                                   uint8_t const * const buffer,
+                                                   size_t const lengthSizeBytes,
+                                                   bool const verifyWrite )
+{
+    sErrorCompact_t retValue = BLANK_ERROR_STRUCT;
+
+    if( FALLBACK_CONTEXT_INVALID( context ) || ( NULL == buffer ) )
+    {
+        retValue = CREATE_ERROR( ERROR_NULL_POINTER, NULL );
+    }
+    else
+    {
+        uint8_t * const target = &( (uint8_t *)context )[offset];
+        (void)memcpy( target, buffer, lengthSizeBytes );
+        if( ( true == verifyWrite ) && ( 0 != memcmp( target, buffer, lengthSizeBytes ) ) )
+        {
+            retValue = CREATE_ERROR( ERROR_INVALID_PARAMETER, NULL );
+        }
+    }
+
+    return ( retValue );
+}
+
+/**
+ * @brief Default RAM clear: fills lengthSizeBytes at context + offset with emptyByteContents.
+ */
+sErrorCompact_t circularBufferMemoryClearFallback( void * const context,
+                                                   memOffset_t const offset,
+                                                   uint8_t const emptyByteContents,
+                                                   size_t const lengthSizeBytes,
+                                                   bool const verifyClear )
+{
+    sErrorCompact_t retValue = BLANK_ERROR_STRUCT;
+    size_t i = 0U;
+
+    if( FALLBACK_CONTEXT_INVALID( context ) )
+    {
+        retValue = CREATE_ERROR( ERROR_NULL_POINTER, NULL );
+    }
+    else
+    {
+        uint8_t * const target = &( (uint8_t *)context )[offset];
+        (void)memset( target, emptyByteContents, lengthSizeBytes );
+        if( true == verifyClear )
+        {
+            for( i = 0U; i < lengthSizeBytes; i++ )
+            {
+                if( target[i] != emptyByteContents )
+                {
+                    retValue = CREATE_ERROR( ERROR_INVALID_PARAMETER, NULL );
+                    break;
+                }
+            }
+        }
     }
 
     return ( retValue );

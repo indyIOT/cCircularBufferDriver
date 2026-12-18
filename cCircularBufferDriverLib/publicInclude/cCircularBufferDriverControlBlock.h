@@ -71,9 +71,7 @@ typedef struct sCircularBufferControlBlockRaw
     uint32_t _headIndex;
     uint32_t _tailIndex;
     uint32_t _emptyByteContent;
-    writeMemoryFunctionPtr_t writeMem;
-    readMemoryFunctionPtr_t readMem;
-    memClearFunctionPtr_t memClear;
+    sMemoryInterface_t _memory; /* Backend all buffer storage goes through: context + read/write/clear */
     void * _pBuffer;
 } sCircularBufferControlBlockRaw_t;
 #pragma pack( pop )

@@ -34,9 +34,10 @@ static const uint8_t moduleName[] = "cCircularBufferReset";
  * @return sErrorCompact_t structure containing error information if an 
  *  error occurred.
  */
-sErrorCompact_t circularBufferReset( sCircularBufferControlBlock_t * const handle )
+sErrorCompact_t circularBufferReset( sCircularBufferControlBlock_t * const bHandle )
 {
     sErrorCompact_t retValue = BLANK_ERROR_STRUCT;
+    sCircularBufferControlBlockRaw_t * const handle = circularBufferGetRawControlBlock( bHandle );
     bool mutexAcquired = true;
 
     // Do some checks then reset the buffer.
@@ -48,6 +49,12 @@ sErrorCompact_t circularBufferReset( sCircularBufferControlBlock_t * const handl
     {
         retValue = CREATE_ERROR( ERROR_UNINITIALIZED , NULL );
     }
+#if ( CIRCULAR_BUFFER_REJECT_ISR_CALLS == DEF_TRUE )
+    else if( CIRCULAR_BUFFER_IN_ISR() )
+    {
+        retValue = CREATE_ERROR( CIRCULAR_BUFFER_ISR_CALL_NOT_ALLOWED, NULL );
+    }
+#endif
     else
     {
         retValue = WRITE_MUTEX_AQUIRE;
@@ -62,12 +69,19 @@ sErrorCompact_t circularBufferReset( sCircularBufferControlBlock_t * const handl
                 if( ( retValue._errorCode == ERROR_NONE ) &&
                     ( true == mutexAcquired ) )
                 {
-                    retValue = handle->memClear( handle->_pBuffer, handle->_bufferSizeInBytes, )
-                    (void)memset( handle->_pBuffer, 0, handle->_bufferSizeInBytes );
+                    CIRCULAR_BUFFER_ISR_GUARD_ENTER();
+                    retValue = handle->_memory.clear( handle->_memory.context,
+                                                      0U,
+                                                      (uint8_t)handle->_emptyByteContent,
+                                                      handle->_bufferSizeInBytes,
+                                                      CIRCULAR_BUFFER_VERIFY_WRITES );
+                    /* Indices are reset even if the clear failed: the contents are
+                       no longer trusted, so the buffer is empty either way. */
                     handle->_headIndex = 0;
                     handle->_tailIndex = 0;
-                    handle->_isFull = false;                    
-                    retValue = ACCESS_MUTEX_UNLOCK;
+                    handle->_isFull = false;
+                    CIRCULAR_BUFFER_ISR_GUARD_EXIT();
+                    retValue = RETURN_FIRST_ERROR( retValue, ACCESS_MUTEX_UNLOCK );
                 }
                 else
                 {

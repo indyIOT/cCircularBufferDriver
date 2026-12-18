@@ -20,9 +20,9 @@ extern "C" {
 /******************************** Type definitions ****************************/
 
 /********************************Static functions Prototypes *************/
-static inline sErrorCompact_t circularBufferInitAssignBuffer( sCircularBufferControlBlock_t * const handle, 
-                                                                void * const buffer, 
-                                                                size_t const bufferSizeInElements, 
+static inline sErrorCompact_t circularBufferInitAssignBuffer( sCircularBufferControlBlockRaw_t * const handle,
+                                                                void * const buffer,
+                                                                size_t const bufferSizeInElements,
                                                                 size_t const elementSizeInBytes );
 /******************************** Static Global Variables **********************/
 static const uint8_t moduleName[] = "cCircularBufferInit";
@@ -34,31 +34,27 @@ static const uint8_t moduleName[] = "cCircularBufferInit";
 /**
  * @brief initialize the ciruclar buffer with a given buffer and size.
  * @note You must call this function before using the circular buffer.
- * @note You must provide a buffer for this function unless CIRCULAR_BUFFER_ALLOW_ADDRESS_0 
- * is set to DEF_TRUE in cCircularBufferDriverConfig.h. Or if allow Malloc is set to DEF_TRUE 
- * in cCircularBufferDriverConfig.h, then the buffer will be allocated for you.
+ * @note For a RAM buffer you must provide buffer unless CIRCULAR_BUFFER_ALLOW_ADDRESS_0
+ * is set to DEF_TRUE in cCircularBufferDriverConfig.h, or allow Malloc is set to DEF_TRUE,
+ * in which case the buffer will be allocated for you.
  * @param handle Pointer to the circular buffer control block.
- * @param buffer Pointer to the buffer to be used for the circular buffer.
+ * @param buffer Pointer to the RAM buffer to be used for the circular buffer. Must be
+ * NULL when memory is not NULL.
  * @param bufferSizeInElements Size of the buffer in elements.
  * @param elementSizeInBytes Size of each element in the buffer in bytes.
- * @param writeMem this is a write memory function pointer it is okay to pass a NULL
- * to this, if a NULL is passed then the driver will just use normal memcpy. This,
- * allows a driover to use flash memory.
- * @param readMem this is a read memory function pointer it is okay to pass a NULL to it
- * if a null is passed the the driver will just use normal memcpys.
+ * @param memory NULL for a RAM buffer, otherwise the external memory backend
+ * (context + read / write / clear, all required) the buffer lives in. Copied.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const handle, 
-                                    void * const buffer, 
-                                    size_t const bufferSizeInElements, 
+sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const bHandle,
+                                    void * const buffer,
+                                    size_t const bufferSizeInElements,
                                     size_t const elementSizeInBytes,
-                                    writeMemoryFunctionPtr_t writeMem,
-                                    readMemoryFunctionPtr_t readMem,
-                                    memClearFunctionPtr_t memClear )
+                                    sMemoryInterface_t const * const memory )
 {
     sErrorCompact_t retValue = BLANK_ERROR_STRUCT;
-
-    if( handle == NULL )
+    sCircularBufferControlBlockRaw_t * const handle = circularBufferGetRawControlBlock( bHandle );
+    if( bHandle == NULL )
     {
         retValue = CREATE_ERROR( ERROR_NULL_POINTER, NULL );
     }
@@ -70,31 +66,47 @@ sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const handle
     {
         retValue = CREATE_ERROR( ERROR_INVALID_PARAMETER, NULL );
     }
+    else if( ( memory != NULL ) &&
+             ( ( memory->read == NULL ) || ( memory->write == NULL ) || ( memory->clear == NULL ) ) )
+    {
+        /* An external backend has no sensible default: the RAM fallbacks would
+           treat the device's context as RAM. */
+        retValue = CREATE_ERROR( ERROR_NULL_POINTER, NULL );
+    }
+    else if( ( memory != NULL ) && ( buffer != NULL ) )
+    {
+        /* Storage is either a RAM buffer or a backend, never both. */
+        retValue = CREATE_ERROR( ERROR_INVALID_PARAMETER, NULL );
+    }
     else
     {
-        /* Assign the buffer to the control block */
-        retValue = circularBufferInitAssignBuffer( handle, buffer, bufferSizeInElements, elementSizeInBytes );
+        if( memory == NULL )
+        {
+            /* Assign (or allocate) the RAM buffer and route it through the RAM backend. */
+            retValue = circularBufferInitAssignBuffer( handle, buffer, bufferSizeInElements, elementSizeInBytes );
+            handle->_memory.context = handle->_pBuffer;
+            handle->_memory.read = circularBufferReadMemoryFallback;
+            handle->_memory.write = circularBufferWriteMemoryFallback;
+            handle->_memory.clear = circularBufferMemoryClearFallback;
+        }
+        else
+        {
+            handle->_pBuffer = NULL;
+#if ( ( CIRCULAR_BUFFER_ALLOW_MALLOC == DEF_TRUE ) || ( CIRCULAR_BUFFER_USE_MEMMORY_POOL_ALLOCATOR == DEF_TRUE ) )
+            handle->_isBufferAllocated = false;
+#endif
+            handle->_memory = *memory;
+        }
         /* only continue if no previous error has occurred */
         if( retValue._errorCode == ERROR_NONE )
         {
             handle->_bufferSizeInBytes = ( bufferSizeInElements * elementSizeInBytes );
             handle->_elementSizeInBytes = elementSizeInBytes;
             handle->_bufferSizeInElements = bufferSizeInElements;
-            /* Default to static versions */
-            handle->writeMem = (writeMemoryFunctionPtr_t)writeMemoryFallback;
-            handle->readMem = (readMemoryFunctionPtr_t)readMemoryFallback;
-            handle->memClear = (memClearFunctionPtr_t)memoryClearFallback;
-
-            /** If passed in non NULL ones then do USE those. */
-            if( writeMem != NULL )
-            {
-                handle->writeMem = writeMem,
-            }
-
-            if( readMem != NULL )
-            {
-                handle->readMem = readMem,
-            }
+            handle->_emptyByteContent = 0U;
+            handle->_headIndex = 0U;
+            handle->_tailIndex = 0U;
+            handle->_isFull = false;
             handle->_isInitialized = true;
 #if ( CIRUCULAR_BUFFER_USE_WRITE_MUTEX == DEF_TRUE )
             retValue = mutexInit( &handle->_writeMutex );
@@ -105,23 +117,27 @@ sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const handle
 #if ( CIRCULAR_BUFFER_USE_ACCESS_MUTEX == DEF_TRUE )
             retValue =  RETURN_FIRST_ERROR( retValue, mutexInit( &handle->_accessMutex ) );
 #endif
+            if( retValue._errorCode == ERROR_NONE )
+            {
+                /* Reset the buffer to clear it and set head == tail */
+                retValue = circularBufferReset( bHandle );
+            }
+
             if( retValue._errorCode != ERROR_NONE )
             {
-                /* If any of the mutex initializations failed, free the buffer if it was allocated */
+                /* If the mutexes or the first clear failed, free the buffer if it was allocated */
+#if ( ( CIRCULAR_BUFFER_ALLOW_MALLOC == DEF_TRUE ) || ( CIRCULAR_BUFFER_USE_MEMMORY_POOL_ALLOCATOR == DEF_TRUE ) )
                 if( handle->_isBufferAllocated )
                 {
 #if ( CIRCULAR_BUFFER_ALLOW_MALLOC == DEF_TRUE )
                     free( handle->_pBuffer );
                     handle->_pBuffer = NULL;
+                    handle->_memory.context = NULL;
 #endif
                     handle->_isBufferAllocated = false;
                 }
+#endif
                 handle->_isInitialized = false;
-            }
-            else
-            {
-                /* Reset the buffer to clear it and set head == tail */
-                retValue = circularBufferReset( handle );
             }
         }
     }
@@ -139,19 +155,22 @@ sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const handle
  * @param elementSizeInBytes Size of each element in the buffer in bytes.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-static inline sErrorCompact_t circularBufferInitAssignBuffer( sCircularBufferControlBlock_t * const handle, 
-                                                                void * const buffer, 
-                                                                size_t const bufferSizeInElements, 
+static inline sErrorCompact_t circularBufferInitAssignBuffer( sCircularBufferControlBlockRaw_t * const handle,
+                                                                void * const buffer,
+                                                                size_t const bufferSizeInElements,
                                                                 size_t const elementSizeInBytes )
 {
     sErrorCompact_t retValue = BLANK_ERROR_STRUCT;
+#if ( ( CIRCULAR_BUFFER_ALLOW_MALLOC == DEF_TRUE ) || ( CIRCULAR_BUFFER_USE_MEMMORY_POOL_ALLOCATOR == DEF_TRUE ) )
+    handle->_isBufferAllocated = false;
+#endif
     /* Initialize the buffer based on the provided parameters */
     /* If the buffer is NULL, and we can use alloc then alloc it. */
     if( buffer == NULL )
     {
 #if ( CIRCULAR_BUFFER_ALLOW_ADDRESS_0 == DEF_TRUE )
         handle->_pBuffer = buffer;
-elif ( CIRCULAR_BUFFER_USE_MEMMORY_POOL_ALLOCATOR == DEF_TRUE )
+#elif ( CIRCULAR_BUFFER_USE_MEMMORY_POOL_ALLOCATOR == DEF_TRUE )
         #error "Not yet implemented: CIRCULAR_BUFFER_USE_MEMMORY_POOL_ALLOCATOR is set to DEF_TRUE, but memory pool allocation is not yet implemented."
         handle->_isBufferAllocated = true;
 #elif ( CIRCULAR_BUFFER_ALLOW_MALLOC == DEF_TRUE )

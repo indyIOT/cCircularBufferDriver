@@ -20,7 +20,6 @@ extern "C" {
 /******************************** Type definitions ****************************/
 
 /********************************Static functions Prototypes *************/
-static inline size_t addOneItemToBuffer( sCircularBufferControlBlockRaw_t * const handle, void const * const incomingData );
 
 /******************************** Static Global Variables **********************/
 static const uint8_t moduleName[] = "cCircularBufferPush";
@@ -43,21 +42,19 @@ static const uint8_t moduleName[] = "cCircularBufferPush";
  * @param Count Count of the data to be added in elements.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-sErrorCompact_t circularBufferPush( sCircularBufferControlBlock_t * const handle, 
-                                    void const * const incomingData, 
+sErrorCompact_t circularBufferPush( sCircularBufferControlBlock_t * const bHandle,
+                                    void const * const incomingData,
                                     size_t const count )
 {
     sErrorCompact_t retValue = BLANK_ERROR_STRUCT;
     /* Make sure everything is good here. */
     size_t currentBufferCount = 0U;
-    size_t countTillEnd = 0U;
-    int32_t overage = 0;
-    int32_t actualCount = count;
-    size_t copyCount = count * handle->_elementSizeInBytes;
-    void const * currentIP = incomingData;
-    void * currentWriteP = handle->_pBuffer;
-    size_t currentIncomingIndex = 0;
-    size_t currentWriteIndex = handle->_headIndex * handle->_elementSizeInBytes;    
+    size_t freeCount = 0U;
+    size_t writeCount = count;
+    uint32_t startIndex = 0U;
+    bool willBeFull = false;
+    sCircularBufferControlBlockRaw_t * const handle = circularBufferGetRawControlBlock( bHandle );
+    uint8_t const * currentIP = ( uint8_t const * )incomingData;
     bool mutexAcquired = true; /* Default to true so that if mutexes are disabled it believes the mutex is acquired */
     bool readAccessLocked = false;
 
@@ -73,28 +70,33 @@ sErrorCompact_t circularBufferPush( sCircularBufferControlBlock_t * const handle
     {
         retValue = CREATE_ERROR( ERROR_INVALID_PARAMETER, NULL );
     }
-    /* Do the Mutex dance */
-#if ( CIRCULAR_BUFFER_ALLOW_ADDRESS_0 == DEF_FASLE )
+#if ( CIRCULAR_BUFFER_ALLOW_ADDRESS_0 == DEF_FALSE )
     else if( NULL == incomingData )
     {
         retValue = CREATE_ERROR(ERROR_NULL_POINTER, NULL );
     }
 #endif
+#if ( CIRCULAR_BUFFER_REJECT_ISR_CALLS == DEF_TRUE )
+    else if( CIRCULAR_BUFFER_IN_ISR() )
+    {
+        retValue = CREATE_ERROR( CIRCULAR_BUFFER_ISR_CALL_NOT_ALLOWED, NULL );
+    }
+#endif
     else
     {
+        /* Do the Mutex dance */
         /** A Push is by default a write operation so lock the WRITE */
         retValue = WRITE_MUTEX_AQUIRE;
         if( ( retValue._errorCode == ERROR_NONE ) &&
             ( true == mutexAcquired ) )
         {
-            /* Need to make sure we can just plop it on or if we need
-            to do some wrapping. Also count on whether or not 
-            we will need to move the tail. */
+            /* Will this push fill the buffer (and so possibly move the tail)? */
             currentBufferCount = circularBufferGetSizeInternal( handle );
-            overage = count - (int32_t)( handle->_bufferSizeInElements - currentBufferCount );
+            freeCount = handle->_bufferSizeInElements - currentBufferCount;
+            willBeFull = ( count >= freeCount );
             // On a push only need to lock the read Mutex if the buffer is full
-            // or if the buffer will be full after the push. 
-            if( overage >= 0 )
+            // or if the buffer will be full after the push.
+            if( true == willBeFull )
             {
                 retValue = READ_MUTEX_AQUIRE;
                 readAccessLocked = true;
@@ -102,64 +104,53 @@ sErrorCompact_t circularBufferPush( sCircularBufferControlBlock_t * const handle
 
             if( ( retValue._errorCode == ERROR_NONE ) &&
                 ( true == mutexAcquired ) )
-            {         
+            {
                 retValue = ACCESS_MUTEX_AQUIRE;
                 if( ( retValue._errorCode == ERROR_NONE ) &&
                     ( true == mutexAcquired ) )
                 {
-                    if( count == 1U )
+                    CIRCULAR_BUFFER_ISR_GUARD_ENTER();
+                    /* Work out willBeFull again now that nothing else can move the
+                       indices: the first answer was taken before the read/access
+                       mutexes were held, so a pop (or, when ISRs skip the mutexes,
+                       an ISR push or pop) may have changed the size since. */
+                    currentBufferCount = circularBufferGetSizeInternal( handle );
+                    freeCount = handle->_bufferSizeInElements - currentBufferCount;
+                    willBeFull = ( count >= freeCount );
+
+                    /* If we are writing more elements than the buffer can hold only the
+                       last bufferSize elements survive: write those from the start. */
+                    startIndex = handle->_headIndex;
+                    if( handle->_bufferSizeInElements < count )
                     {
-                        currentBufferCount = addOneItemToBuffer( handle,  incomingData );
+                        currentIP = &currentIP[ ( count - handle->_bufferSizeInElements ) * handle->_elementSizeInBytes ];
+                        writeCount = handle->_bufferSizeInElements;
+                        startIndex = 0U;
                     }
-                    else
+
+                    /* Write through the memory backend, wrapping if needed. Indices only
+                       move once the data is really stored. */
+                    retValue = circularBufferWriteElementsInternal( handle, startIndex, writeCount, currentIP );
+                    if( retValue._errorCode == ERROR_NONE )
                     {
-                        /* If we are writing more elements than the buffer can hold
-                         Just reset the buffer and write them to the beginning setting
-                         isFull to true */
-                        if( handle->_bufferSizeInElements < count )
+                        handle->_headIndex = circularBufferAdvanceIndexInternal( handle, startIndex, writeCount );
+                        /* Tail movement required. If the buffer is exactly filled head lands on
+                           tail, so isFull must be set or the size reads as 0. */
+                        if( true == willBeFull )
                         {
-                            copyCount = handle->_bufferSizeInBytes;
-                            currentIncomingIndex = ( count * handle->__elementSizeInBytes ) - handle->_bufferSizeInBytes;
-                            currentIP = &incomingData[ currentIncomingIndex ];
-                            handle->_headIndex = 0;
-                            handle->_tailIndex = 0;
+                            handle->_tailIndex = handle->_headIndex;
                             handle->_isFull = true;
-                            (void)memcpy( currentWriteP, currentIP, copyCount); 
                         }
-                        else
-                        {
-                            /* Need to make sure we can just plop it on or if we need
-                            to do some wrapping. Also count on whether or not 
-                            we will need to move the tail. */
-                            countTillEnd = handle->_bufferSizeInElements -  handle->_headIndex;
-                            currentWriteP = &handle->_pBuffer[currentWriteIndex];
-                            /* Wrap required?*/
-                            if( countTillEnd < count )
-                            {                                
-                                copyCount = countTillEnd * handle->_elementSizeInBytes;
-                                (void)memcpy( currentWriteP, currentIP, copyCount );                                
-                                handle->_headIndex = 0;
-                                currentWriteIndex = 0;
-                                actualCount = count - countTillEnd;                                
-                                currentWriteP = handle->_pBuffer;
-                                currentIP = &incomingData[]
-                                copyCount = actualCount * handle->_elementSizeInBytes;
-                            }
-                            /* Copy the remaining data */
-                            (void)memcpy( currentWriteP, currentIP, copyCount);
-                            /* Tail Movement requried */
-                            if( overage > 0 )
-                            { 
-                                handle->_tailIndex = handle->_headIndex;
-                                handle->_isFull = true;
-                            }
-                        }
-                   }
-                    retValue = ACCESS_MUTEX_UNLOCK;
+                    }
+                    CIRCULAR_BUFFER_ISR_GUARD_EXIT();
+                    retValue = RETURN_FIRST_ERROR( retValue, ACCESS_MUTEX_UNLOCK );
                 }
                 else
                 {
-                    retValue =  RETURN_FIRST_ERROR( retValue, CREATE_ERROR( CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_ACCESSOR_MUTEX, NULL ) );
+                    /* From an ISR the try-lock found it held (no error, just not
+                       acquired): report busy. From a thread the mutex driver's
+                       timeout error is already in retValue and wins. */
+                    retValue =  RETURN_FIRST_ERROR( retValue, CREATE_ERROR( CIRCULAR_BUFFER_BUSY, NULL ) );
                 }
 
                 /* Only free the read access if we locked it.*/
@@ -170,37 +161,18 @@ sErrorCompact_t circularBufferPush( sCircularBufferControlBlock_t * const handle
             }
             else
             {
-                retValue =  RETURN_FIRST_ERROR( retValue, CREATE_ERROR( CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_READ_MUTEX, NULL ) );
+                retValue =  RETURN_FIRST_ERROR( retValue, CREATE_ERROR( CIRCULAR_BUFFER_BUSY, NULL ) );
             }
 
             retValue =  RETURN_FIRST_ERROR( retValue, WRITE_MUTEX_UNLOCK );
         }
         else
         {
-            retValue =  RETURN_FIRST_ERROR( retValue, CREATE_ERROR( CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_WRITE_MUTEX, NULL ) );
+            retValue =  RETURN_FIRST_ERROR( retValue, CREATE_ERROR( CIRCULAR_BUFFER_BUSY, NULL ) );
         }
-  
     }
-    retrun( retValue );
+    return( retValue );
 }
-
-/************************ Static Function Implementations ***************/
-/**
- * @brief Static function that will add one item to the buffer. IT assumes that
- * all mutexes are handled externally. And does no error checking.
- * @param handle A handle to the circular control block.
- * @param incomingData One item to be added to the buffer.
- * @return current size of the buffer.
- */
-static inline size_t addOneItemToBuffer( sCircularBufferControlBlock_t * const handle, void  const * const incomingData )
-{
-    size_t retValue = 0u;
-    void * currentP =  &handle->pBuffer[handle->_headIndex * handle->_elementSizeInBytes];
-    (void)memcpy( currentP, incomingData, handle->_elementSizeInBytes);
-    retValue = circularBufferIncrementHeadInternal( handle );
-    return ( retValue );
-}
-
 
 #ifdef __cplusplus
 }  /* extern "C" */

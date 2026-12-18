@@ -28,8 +28,17 @@ typedef enum
     CIRCULAR_BUFFER_FIRST_ERROR_UNUSED            = END_OF_COMMON_ERRORS,
     CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_WRITE_MUTEX,
     CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_READ_MUTEX,
-    CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_ACCESSOR_MUTEX,   
-    LAST_CIRCULAR_BUFFER_DRIVER_ERROR_CODE = CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_ACCESSOR_MUTEX
+    CIRCULAR_BUFFER_UNABLE_TO_ACQUIRE_ACCESSOR_MUTEX,
+    /** The memory backend's read reported success but returned fewer bytes than requested. */
+    CIRCULAR_BUFFER_MEMORY_SHORT_READ,
+    /** A push from an interrupt couldn't get one of its mutexes because it
+        was held. Nothing was written; the interrupt is re-pended by the
+        mutex driver once the mutex frees up, so it can simply retry then. */
+    CIRCULAR_BUFFER_BUSY,
+    /** Push/pop/peek/reset was called from an interrupt while
+        CIRCULAR_BUFFER_ALLOW_ISR_CALLS is DEF_FALSE. Nothing was touched. */
+    CIRCULAR_BUFFER_ISR_CALL_NOT_ALLOWED,
+    LAST_CIRCULAR_BUFFER_DRIVER_ERROR_CODE = CIRCULAR_BUFFER_ISR_CALL_NOT_ALLOWED
 } eCircularBufferDriverErrorCodes_t;
 #endif // CIRCULAR_BUFFER_DRIVER_ERROR_CODES
 

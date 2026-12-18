@@ -118,12 +118,23 @@ extern sCommonDriverAccessorStruct_t const * const getCircularBufferDriverInfoAc
  * @param handle Pointer to the circular buffer control block.
  * @param buffer Pointer to the buffer to be used for the circular buffer.
  * @param bufferSizeInElements Size of the buffer in elements.
+ * @note The control block must be zeroed before the first call: Init reads
+ * _isInitialized to refuse a double init, so stack garbage can make it fail.
  * @param elementSizeInBytes Size of each element in the buffer in bytes.
+ * @param memory Where the buffer's storage lives.
+ *   - NULL: plain RAM. buffer is used (or allocated when NULL and malloc is
+ *     allowed) and accessed with the built in memcpy / memset backend.
+ *   - non NULL: an external backend (flash, EEPROM, FRAM...). buffer must be
+ *     NULL, read / write / clear must all be set, and the circular buffer
+ *     occupies byte offsets 0 .. ( bufferSizeInElements * elementSizeInBytes ) - 1
+ *     of memory->context. The interface is copied, so it may live on the stack.
  * @return sErrorCompact_t structure containing error information if an error occurred.
  */
-extern sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const bHandle, 
-                                           void * const buffer, size_t const bufferSizeInElements, 
-                                           size_t const elementSizeInBytes );
+extern sErrorCompact_t circularBufferInit( sCircularBufferControlBlock_t * const bHandle,
+                                           void * const buffer,
+                                           size_t const bufferSizeInElements,
+                                           size_t const elementSizeInBytes,
+                                           sMemoryInterface_t const * const memory );
 
 
 /**

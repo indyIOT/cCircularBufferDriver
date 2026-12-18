@@ -152,4 +152,84 @@ endif()
 
     include(GoogleTest)
     gtest_discover_tests(cCircularBufferDriverTest)
+
+    # --- Same tests with CIRCULAR_BUFFER_ALLOW_ISR_CALLS on -------------------
+    # The build above leaves ISR calls off, so only the "rejected" path is
+    # tested there. These two build extra copies of the driver with ISR calls
+    # allowed, one for each way the mutex driver can be set up:
+    #   IsrTryLock -- mutex driver built with MUTEX_ALLOW_TRY_LOCK_FROM_ISR on,
+    #                 so an ISR try-locks and gets CIRCULAR_BUFFER_BUSY if held.
+    #   IsrSkip    -- the normal mutex driver (try-lock from ISR off), so an
+    #                 ISR skips the mutexes.
+    # Interrupt context comes from the IRQ tracker in cMutexDriver, so these
+    # only make sense with mutexes on.
+    if( USE_MUTEXES )
+        set(CB_TEST_SOURCES
+            source/cCircularBufferDriver.c
+            source/cCircularBufferGet.c
+            source/cCircularBufferPush.c
+            source/cCircularBufferReset.c
+            source/cCircularBufferInit.c
+        )
+        set(CB_MUTEX_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../cMutexDriver/cMutexDriverLib)
+
+        # Mutex driver that lets mutexTryLock() run from an ISR.
+        add_library(cMutexDriverIsrTryLock STATIC
+            ${CB_MUTEX_LIB_DIR}/source/cMutexDriver.c
+        )
+        target_include_directories(cMutexDriverIsrTryLock
+            PRIVATE
+                ${CB_MUTEX_LIB_DIR}/include
+            PUBLIC
+                ${CB_MUTEX_LIB_DIR}/publicInclude
+                ${CB_MUTEX_LIB_DIR}/publicInclude/generated
+        )
+        target_link_libraries(cMutexDriverIsrTryLock PUBLIC cCommonMacros cCommonTypes)
+        target_compile_features(cMutexDriverIsrTryLock PUBLIC c_std_11)
+        target_compile_definitions(cMutexDriverIsrTryLock
+            PUBLIC
+                UNIT_TESTS
+                MUTEX_ALLOW_TRY_LOCK_FROM_ISR=DEF_TRUE
+        )
+        add_dependencies(cMutexDriverIsrTryLock GenerateMutexDriverVersion)
+
+        function(add_circular_buffer_isr_test_variant VARIANT MUTEX_LIBRARY)
+            add_library(cCircularBufferDriver${VARIANT} STATIC ${CB_TEST_SOURCES})
+            target_include_directories(cCircularBufferDriver${VARIANT}
+                PRIVATE
+                    include
+                PUBLIC
+                    publicInclude
+                    ${VERSION_HEADER_DIR}
+            )
+            target_link_libraries(cCircularBufferDriver${VARIANT}
+                PUBLIC
+                    cCommonMacros
+                    cCommonTypes
+                    ${MUTEX_LIBRARY}
+            )
+            target_compile_definitions(cCircularBufferDriver${VARIANT}
+                PUBLIC
+                    UNIT_TESTS
+                    CIRCULAR_BUFFER_ALLOW_ISR_CALLS=DEF_TRUE
+            )
+            add_dependencies(cCircularBufferDriver${VARIANT} GenerateCircularBufferDriverVersion)
+
+            add_executable(cCircularBufferDriver${VARIANT}Test
+                unittest/cCircularBufferDriver_test.cpp
+            )
+            target_include_directories(cCircularBufferDriver${VARIANT}Test
+                PRIVATE
+                    include
+            )
+            target_link_libraries(cCircularBufferDriver${VARIANT}Test
+                cCircularBufferDriver${VARIANT}
+                GTest::gtest_main
+            )
+            gtest_discover_tests(cCircularBufferDriver${VARIANT}Test)
+        endfunction()
+
+        add_circular_buffer_isr_test_variant(IsrTryLock cMutexDriverIsrTryLock)
+        add_circular_buffer_isr_test_variant(IsrSkip cMutexDriver)
+    endif()
 endif()
